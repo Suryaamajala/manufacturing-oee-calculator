@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shift | Manufacturing OEE calculator</title>
+<style>
+*{box-sizing:border-box}body{background:#eff3f5;color:#142d38;font:16px system-ui;margin:0}main{max-width:1020px;margin:auto;padding:4vw 18px}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}small{color:#166660;font:bold 12px monospace;letter-spacing:2px}h1{font-size:clamp(26px,4vw,40px);letter-spacing:-1.5px;margin:10px 0 24px}h2{font-size:19px;margin:0}
+article,.fields{display:grid;grid-template-columns:1fr 1fr;gap:18px}section{background:white;border-radius:20px;padding:clamp(16px,3vw,32px)}label{font-size:14px;font-weight:600;display:flex;flex-direction:column;justify-content:end;min-width:0}
+input,button{font:inherit;color:inherit;border:1px solid #ccd8dd;border-radius:9px;padding:11px;background:white}input{width:100%;margin-top:7px;font-size:18px;background:#f7fafb}button{cursor:pointer;font-size:14px;font-weight:600}button:hover{border-color:#148174}button:disabled{opacity:.5;cursor:default}
+p,summary{font-size:14px;line-height:1.6;color:#516572}summary{cursor:pointer}aside{background:#102e38;color:white;border-radius:20px;padding:28px}aside p{color:#c5dadd}strong{display:block;font-size:60px;letter-spacing:-3px;color:#75ead0}progress{width:100%;height:10px;accent-color:#63ddc6;margin:7px 0 16px}#loss{margin-top:18px}#band{display:flex;height:17px;border-radius:6px;overflow:hidden;margin:20px 0}#legend{display:flex;flex-wrap:wrap;gap:16px;font-size:14px}i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}details{margin-top:20px}
+@media(max-width:710px){article{grid-template-columns:1fr}.fields{gap:12px}}
+</style>
+<main>
+<header><small>▰ SHIFT / OEE</small><button id="csv">↓ Export CSV</button></header>
+<h1>Equipment effectiveness</h1>
+<article>
+<section><div class="row"><h2>Shift inputs</h2><button id="example">Load example</button></div>
+<p id="mode">Example shift · Edit any value to recalculate.</p>
+<div class="fields">
+<label>Shift length (min)<input type="number" value="480"></label>
+<label>Excluded breaks (min)<input type="number" value="30"></label>
+<label>Downtime (min)<input type="number" value="45"></label>
+<label>Ideal sec / unit<input type="number" step="any" value="30"></label>
+<label>Total units<input type="number" value="720"></label>
+<label>Rejected units<input type="number" value="18"></label>
+</div>
+<p>Count rejects in total units. Exclude breaks from downtime. Use one product and one ideal cycle time per shift.</p>
+<button id="clear">Clear inputs</button></section>
+<aside aria-live="polite">Overall equipment effectiveness<strong id="score">—</strong><p id="summary"></p><div id="factors"></div></aside>
+</article>
+<section id="loss"><h2>Planned production time</h2><div id="band"></div><div id="legend"></div><p id="tip"></p></section>
+<details><summary>How is OEE calculated?</summary><p>Planned time = shift − excluded breaks. Run time = planned time − downtime. Availability = run time / planned time. Performance = ideal seconds per unit × total units / run seconds. Quality = good units / total units. OEE = availability × performance × quality. With no output, OEE is zero and undefined ratios show a dash. Speed and reject losses are equivalent minutes at ideal speed.</p></details>
+</main>
+<script id="math">
+function calculate(shift,breaks,down,cycle,total,reject){
+  const values=[shift,breaks,down,cycle,total,reject]
+  if(values.some(x=>!Number.isFinite(x)||x<0)) throw Error('Complete all fields with nonnegative numbers.')
+  if(!Number.isSafeInteger(total)||!Number.isSafeInteger(reject)||reject>total) throw Error('Use whole units. Rejects cannot exceed total units.')
+  const plan=shift-breaks, run=plan-down, good=total-reject
+  if(plan<=0||run<0) throw Error('Breaks must be shorter than the shift. Downtime cannot exceed planned time.')
+  if(!cycle) throw Error('Enter a positive ideal cycle time.')
+  const ideal=cycle*total/60
+  if((!run&&total)||ideal>run*(1+1e-10)) throw Error('Output exceeds ideal capacity. Check cycle time, units and downtime.')
+  return {plan,run,good,availability:run/plan,performance:run?Math.min(1,ideal/run):null,
+    quality:total?good/total:null,oee:Math.min(1,cycle*good/60/plan),
+    productive:cycle*good/60,down,speed:Math.max(0,run-ideal),scrap:cycle*reject/60}
+}
+</script>
+<script>
+const byId=id=>document.getElementById(id), inputs=[...document.querySelectorAll('input')]
+const pct=x=>x===null?'—':(100*x).toFixed(1)+'%'
+function render(){
+  const values=inputs.map(el=>el.valueAsNumber)
+  let r
+  try{r=calculate(...values)}catch(error){
+    byId('score').textContent='—'
+    byId('summary').textContent=error.message
+    byId('factors').replaceChildren()
+    byId('loss').hidden=byId('csv').disabled=true
+    return
+  }
+  byId('loss').hidden=byId('csv').disabled=false
+  byId('score').textContent=pct(r.oee)
+  byId('summary').textContent=r.good+' good units · '+Number(r.run.toFixed(2))+' min running'
+  byId('factors').innerHTML=['Availability','Performance','Quality'].map(name=>{
+    const x=r[name.toLowerCase()]
+    return '<div class="row">'+name+'<b>'+pct(x)+'</b></div><progress aria-label="'+name+'" value="'+(x??0)+'"></progress>'
+  }).join('')
+  const parts=[['Productive',r.productive,'#128977'],['Downtime',r.down,'#e38039'],['Speed loss',r.speed,'#5974ca'],['Reject loss',r.scrap,'#bd5476']]
+  byId('band').innerHTML=parts.map(([,n,c])=>'<span style="background:'+c+';width:'+n/r.plan*100+'%"></span>').join('')
+  byId('legend').innerHTML=parts.map(([label,n,c])=>'<span><i style="background:'+c+'"></i>'+label+' · '+Number(n.toFixed(2))+' min</span>').join('')
+  const largest=parts.slice(1).sort((a,b)=>b[1]-a[1])[0]
+  byId('tip').textContent=largest[1]<1e-9?'No production losses recorded.':{
+    Downtime:'Downtime is a leading loss. Review the longest stops first.',
+    'Speed loss':'Speed loss is a leading loss. Check for small stops and slow cycles.',
+    'Reject loss':'Rejects are a leading loss. Group defects by cause and station.'
+  }[largest[0]]
+  byId('csv').onclick=()=>{
+    const data={shift_min:values[0],breaks_min:values[1],ideal_sec_per_unit:values[3],total:values[4],rejects:values[5],...r}
+    const link=document.createElement('a')
+    link.href='data:text/csv;charset=utf-8,'+encodeURIComponent(Object.keys(data).join(',')+'\r\n'+Object.values(data).join(','))
+    link.download='oee-shift.csv'
+    link.click()
+  }
+}
+inputs.forEach(el=>{el.min=0;el.step='any';el.oninput=()=>{byId('mode').textContent='Custom shift · Results update automatically.';render()}})
+byId('example').onclick=()=>{inputs.forEach(el=>el.value=el.defaultValue);byId('mode').textContent='Example shift · Edit any value to recalculate.';render()}
+byId('clear').onclick=()=>{inputs.forEach(el=>el.value='');inputs[0].oninput();inputs[0].focus()}
+render()
+</script></html>
